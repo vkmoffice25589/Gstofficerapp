@@ -931,7 +931,7 @@ function propertyDocData(pa, cfg) {
   var wasOrIs = isCollectible(pa.gstin) === false ? 'was' : 'is';
 
   return {
-    gstin: gstin, legal: legal, trade: trade, person: person, bizAddr: bizAddr, resAddr: resAddr,
+    who: who, gstin: gstin, legal: legal, trade: trade, person: person, bizAddr: bizAddr, resAddr: resAddr,
     mobile: mobile, email: email, pan: pan, propertyLines: propertyLines, sums: sums, date: pa.date,
     sroLines: String(pa.sroAddr || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean),
     copyTo: String(cfg.copyTo || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean),
@@ -1106,27 +1106,64 @@ function buildPropertyDrc16DocxInner(pa, cfg) {
   return buildDocxBlob(body, { noHeader: true, image: head.image });
 }
 
-/* ===== 4a. Property Attachment — Release Order =====
-   Mirrors buildBankReleaseDocx() — an order (not a letter to an outside
-   party) releasing or temporarily withdrawing the property attachment
-   recorded under Section 79(1)(d). Reads release fields directly off the
-   saved propertyAttachments record. */
-function buildPropertyReleaseDocxInner(pa, cfg) {
+/* ===== 4a. Property Attachment — Release =====
+   A letter to the same Sub-Registrar asking for the encumbrance to be removed
+   (or, for an appeal / writ stay, lifted temporarily), in the same style as
+   the attachment Reference letter. propertyReleaseData() is shared by the
+   Word and PDF builders. */
+function propertyReleaseData(pa, cfg) {
+  var d = propertyDocData(pa, cfg);
   var isTemporary = RELEASE_TEMPORARY_REASONS.indexOf(pa.releasedReason) !== -1;
-  var body = officeHeaderBlock(cfg)
-    + docRefLine(pa.gstin, pa.releasedDate || todayISO())
-    + wHeading('ORDER OF RELEASE OF PROPERTY ATTACHMENT', { align: 'center', size: 13, spacingAfter: 0 })
-    + wHeading('under Section 79(1)(d) of the GST Act', { align: 'center', bold: false, size: 11, spacingAfter: 160 })
-    + wPara('Defaulter: ' + (pa.legalName || '—') + '   GSTIN: ' + (pa.gstin || '—'), { bold: true, spacingAfter: 160, keepNext: true })
-    + wPara('Whereas the property described below was attached vide this office order dated ' + fmtDate(pa.date) + ' under Section 79(1)(d) of the GST Act' + (pa.releasedPetitionDate ? ', and whereas the taxpayer has submitted a petition dated ' + fmtDate(pa.releasedPetitionDate) : '') + '. ' + (pa.releasedNarrative || ''), { align: 'justify', firstLineIndent: true, spacingAfter: 160, keepNext: true })
-    + wKeepTogetherBlock(
-      wPara('Property Description: ' + (pa.propertyDescription || '—'), { keepLines: true })
-      + wPara('Location / Survey No.: ' + (pa.propertyLocation || '—'), { keepLines: true, spacingAfter: 120 })
-    )
-    + wPara(isTemporary
-      ? 'In view of the above, the attachment of the said property is temporarily withdrawn till further orders.'
-      : 'In view of the above, the attachment of the said property is hereby released.', { align: 'justify', firstLineIndent: true, spacingAfter: 300 })
-    + wSignatureBlock(cfg, { showCity: false });
+  var date = pa.releasedDate || todayISO();
+  var office = '“The ' + (cfg.desig || '') + ', ' + (cfg.circle || '') + ', ' + (cfg.city || '') + '”';
+  var fy = noticeFinancialYear(pa.date);
+  /* attachments saved before the DRC-16 format had no Sub-Registrar letter */
+  var cited = (pa.properties && pa.properties.length)
+    ? 'This office letter in GSTIN: ' + d.gstin + (fy ? '/' + fy : '') + ' dated ' + fmtDateDot(pa.date) + ' with FORM GST DRC – 16.'
+    : 'This office attachment order in GSTIN: ' + d.gstin + ' dated ' + fmtDateDot(pa.date) + '.';
+
+  var paras = [
+    'In the reference cited, the immovable properties mentioned below, belonging to ' + d.who + ', were attached towards GST arrears of **Rs. ' + fmt0(pa.totalAmt) + '/- (Rupees ' + numToWords(pa.totalAmt) + ' Only)** and an encumbrance was requested in the name of ' + office + '.',
+    String(pa.releasedNarrative || '').trim(),
+    isTemporary
+      ? 'In view of the above, I request you to temporarily lift the encumbrance created on the following properties till further orders.'
+      : 'In view of the above, the attachment is released and I request you to remove the encumbrance created on the following properties.'
+  ].filter(Boolean);
+
+  var releasedAddr = String(pa.releasedAddr || d.resAddr || '').replace(/[.,\s]+$/, '');
+  return {
+    base: d, date: date,
+    sub: 'GST Act 2017 – Arrears – Commercial Taxes Department – ' + d.who + ' – ' + (isTemporary ? 'Temporary lifting' : 'Removal') + ' of Encumbrance created in the name of ' + office + ' – Regarding.',
+    ref: cited + (pa.releasedPetitionDate ? ' The Taxpayer’s petition dated ' + fmtDateDot(pa.releasedPetitionDate) + '.' : ''),
+    paras: paras,
+    closingPara: 'I request that after the encumbrance is ' + (isTemporary ? 'lifted' : 'removed') + ', the fact may please be informed to this office. Please oblige and do the needful.',
+    copyTaxpayer: ['Copy to:', 'Tvl. ' + d.trade].concat(releasedAddr ? [releasedAddr + '.'] : [])
+  };
+}
+
+function buildPropertyReleaseDocxInner(pa, cfg) {
+  var r = propertyReleaseData(pa, cfg), d = r.base;
+  var fromLines = ['From', cfg.officerName ? cfg.officerName + ',' : '', cfg.desig ? cfg.desig + ',' : '', cfg.circle ? cfg.circle + ',' : '',
+    cfg.addr1, cfg.addr2, cfg.email ? 'Mail : ' + cfg.email : ''].filter(Boolean);
+  var fy = noticeFinancialYear(r.date);
+
+  var body = wHeading('COMMERCIAL TAXES DEPARTMENT', { align: 'center', size: 13, bold: false, underline: true, spacingAfter: 160 })
+    + wKeepTogetherBlock(wFromToGrid(wTight(fromLines), wTight(['To', 'The Sub-Registrar,'].concat(d.sroLines)), 4300, 5406)) + wSpacer(4)
+    + wPara('GSTIN: ' + d.gstin + (fy ? '/' + fy : '') + ' dated: ' + fmtDateDot(r.date), { align: 'center', bold: true, underline: true, spacingAfter: 160, keepNext: true })
+    + wPara('Madam / Sir,', { spacingAfter: 100, keepNext: true })
+    + wTable([['Sub', { text: r.sub, align: 'justify' }], ['Ref', { text: r.ref, align: 'justify' }]], [900, DOCX_CONTENT_WIDTH - 900], { noHeaderShade: true, autoFit: false, size: NOTICE_SIZE, line: 276 })
+    + wPara('*******', { align: 'center', spacingAfter: 160 })
+    + r.paras.map(function (t, i) { return wNumPara(i + 1, t, { spacingAfter: 120 }); }).join('')
+    + wPara('Property Details:', { bold: true, underline: true, spacingAfter: 60, keepNext: true })
+    + d.propertyLines.map(function (lines, n) {
+      return lines.map(function (t, i) {
+        return wPara((i === 0 ? (n + 1) + '.\t' : '') + t, { line: 240, spacingAfter: i === lines.length - 1 ? 120 : 0, hanging: { left: 540, hang: i === 0 ? 540 : 0 }, keepNext: i < lines.length - 1 });
+      }).join('');
+    }).join('')
+    + wNumPara(r.paras.length + 1, r.closingPara, { spacingAfter: 160, keepNext: true })
+    + wSignatureBlock(cfg, { showCity: false })
+    + wTight(r.copyTaxpayer, 160)
+    + (d.copyTo.length ? wTight(['Copy submitted to:'].concat(d.copyTo)) : '');
   return buildDocxBlob(body, { noHeader: true });
 }
 

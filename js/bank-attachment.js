@@ -795,6 +795,9 @@ function relSelectItem(type, id) {
   var gstin = relTypeGstin(type, rec);
 
   var addrFg = document.getElementById('rel-addr-fg'); if (addrFg) addrFg.style.display = '';
+  /* a property release is a letter to the Sub-Registrar it was sent to */
+  document.getElementById('rel-sro-fg').style.display = type === 'property' ? '' : 'none';
+  document.getElementById('rel-sro').value = type === 'property' ? (rec.sroAddr || '') : '';
   document.getElementById('rel-modal-name').textContent = taxpayerDisplayName(gstin, rec.legalName);
   document.getElementById('rel-modal-sub').textContent = gstin;
 
@@ -835,6 +838,7 @@ function relOpenBulkModal() {
   _relPending = { bulk: true, keys: Array.from(_relSelectedKeys) };
 
   var addrFg = document.getElementById('rel-addr-fg'); if (addrFg) addrFg.style.display = 'none';
+  document.getElementById('rel-sro-fg').style.display = 'none';
   document.getElementById('rel-modal-name').textContent = _relSelectedKeys.size + ' attachments selected';
   document.getElementById('rel-modal-sub').textContent = 'Bulk release';
   document.getElementById('rel-modal-info').innerHTML = '<div class="info-item" style="grid-column:1/-1;"><div class="info-label">Note</div><div class="info-val" style="font-size:12px;font-weight:400;">Each attachment\'s own address is used automatically for its Release Order.</div></div>';
@@ -912,6 +916,12 @@ function relConfirmRelease() {
     showToast('✅ ' + keys.length + ' attachments released — generating release orders...');
   } else {
     var addr = document.getElementById('rel-addr').value.trim();
+    if (_relPending.type === 'property') {
+      var sro = document.getElementById('rel-sro').value.trim();
+      if (!sro) { showToast('⚠️ Enter the Sub-Registrar office address'); return; }
+      var prop = relTypeList('property').find(function (x) { return x.id === _relPending.id; });
+      if (prop) prop.sroAddr = sro;
+    }
     relReleaseOne(_relPending.type, _relPending.id, reason, releaseDate, petitionDate, narrative, addr);
     showToast('✅ Attachment released — generating release order...');
   }

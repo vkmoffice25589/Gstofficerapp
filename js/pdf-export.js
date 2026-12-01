@@ -841,6 +841,7 @@ async function buildPropertyLetterPdfDoc(pa, cfg) {
   y = pdfPropertyList(ctx, d.propertyLines, y);
   y = pdfUnderlined(ctx, 'Residential Address:', y, { bold: true });
   y = pdfTight(ctx, d.residentialLines, y, 10);
+  y = pdfEnsureSpace(ctx, y, 4 * PDF_NOTICE_LINE + 100);   // never leave the signature alone on a new page
   y = pdfNumPara(ctx, d.paras.length + 1, d.closingPara, y, 8);
   y = pdfPara(ctx, 'Encl: FORM GST DRC – 16.', y, { spacingAfter: 0 });
   y = pdfSignatureBlock(ctx, y, cfg, { showCity: false });
@@ -922,30 +923,40 @@ async function generatePropertyDrc16PDF(pa, cfg) {
   doc.save(propertyFileStem(pa) + '_DRC16.pdf');
 }
 
-/* ===== Property Attachment — Release Order (PDF) =====
-   Mirrors buildPropertyReleaseDocx() in docx-export.js. */
+/* ===== Property Attachment — Release letter to the Sub-Registrar (PDF) =====
+   Mirrors buildPropertyReleaseDocxInner() in docx-export.js. */
 async function buildPropertyReleasePdfDoc(pa, cfg) {
   var ctx = await newA4Doc({ house: true });
-  var isTemporary = RELEASE_TEMPORARY_REASONS.indexOf(pa.releasedReason) !== -1;
-  var y = ctx.top;
+  var r = propertyReleaseData(pa, cfg), d = r.base;
+  var fy = noticeFinancialYear(r.date);
+  var y = pdfLetterTitle(ctx, ctx.top);
 
-  y = pdfOfficeHeaderBlock(ctx, y, cfg);
-  y = pdfDocRefLine(ctx, y, pa.gstin, pa.releasedDate || todayISO());
-  y = pdfHeading(ctx, 'ORDER OF RELEASE OF PROPERTY ATTACHMENT', y, { spacingAfter: 4 });
-  y = pdfPara(ctx, 'under Section 79(1)(d) of the GST Act', y, { align: 'center', size: 11, spacingAfter: 14 });
+  y = pdfFromTo(ctx, y,
+    ['From', cfg.officerName ? cfg.officerName + ',' : '', cfg.desig ? cfg.desig + ',' : '', cfg.circle ? cfg.circle + ',' : '', cfg.addr1, cfg.addr2, cfg.email ? 'Mail : ' + cfg.email : '']
+      .filter(Boolean).map(function (t) { return { text: t }; }),
+    ['To', 'The Sub-Registrar,'].concat(d.sroLines).map(function (t) { return { text: t }; }));
 
-  y = pdfPara(ctx, 'Defaulter: ' + (pa.legalName || '—') + '   GSTIN: ' + (pa.gstin || '—'), y, { bold: true, spacingAfter: 10 });
-  y = pdfPara(ctx, 'Whereas the property described below was attached vide this office order dated ' + fmtDate(pa.date) + ' under Section 79(1)(d) of the GST Act' + (pa.releasedPetitionDate ? ', and whereas the taxpayer has submitted a petition dated ' + fmtDate(pa.releasedPetitionDate) : '') + '. ' + (pa.releasedNarrative || ''), y, { firstLineIndent: true, spacingAfter: 10 });
+  y = pdfCenteredRef(ctx, y, 'GSTIN: ' + d.gstin + (fy ? '/' + fy : '') + ' dated: ' + fmtDateDot(r.date));
+  y = pdfPara(ctx, 'Madam / Sir,', y, { spacingAfter: 4 });
+  y = pdfTable(ctx, {
+    startY: y,
+    body: [['Sub', r.sub], ['Ref', r.ref]],
+    theme: 'grid',
+    styles: { fontSize: PDF_NOTICE_SIZE, cellPadding: 4 },
+    columnStyles: { 0: { cellWidth: 45 } }
+  }) + 10;
+  y = pdfPara(ctx, '*******', y, { align: 'center', spacingAfter: 6 });
+  r.paras.forEach(function (t, i) { y = pdfNumPara(ctx, i + 1, t, y, 8); });
 
-  y = pdfEnsureSpace(ctx, y, 3 * PDF_LINE_HEIGHT);
-  y = pdfPara(ctx, 'Property Description: ' + (pa.propertyDescription || '—'), y, { spacingAfter: 0 });
-  y = pdfPara(ctx, 'Location / Survey No.: ' + (pa.propertyLocation || '—'), y, { spacingAfter: 20 });
-
-  y = pdfPara(ctx, isTemporary
-    ? 'In view of the above, the attachment of the said property is temporarily withdrawn till further orders.'
-    : 'In view of the above, the attachment of the said property is hereby released.', y, { firstLineIndent: true, spacingAfter: 20 });
-
+  y = pdfUnderlined(ctx, 'Property Details:', y, { bold: true });
+  y = pdfPropertyList(ctx, d.propertyLines, y);
+  y = pdfEnsureSpace(ctx, y, 3 * PDF_NOTICE_LINE + 100);   // never leave the signature alone on a new page
+  y = pdfNumPara(ctx, r.paras.length + 1, r.closingPara, y, 8);
   y = pdfSignatureBlock(ctx, y, cfg, { showCity: false });
+
+  y = pdfEnsureSpace(ctx, y, (r.copyTaxpayer.length + d.copyTo.length + 1) * 17);
+  y = pdfTight(ctx, r.copyTaxpayer, y, 10);
+  if (d.copyTo.length) y = pdfTight(ctx, ['Copy submitted to:'].concat(d.copyTo), y);
   return finishPdfDoc(ctx);
 }
 
