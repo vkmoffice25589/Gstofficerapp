@@ -589,7 +589,7 @@
       </div>
 
       <!-- Property Attachment — same search/demand-table UX as Third-Party Notice;
-           Generate opens a Properties modal (one order per property, ZIP). -->
+           Generate produces the Reference letter + DRC-16. -->
       <div class="bulk-tab-panel" id="bulk-tab-property" style="display:none;padding-bottom:88px;">
 
         <div class="issue-search-grid">
@@ -660,7 +660,7 @@
           </div>
           <div class="wab-note">
             <i class="fa-solid fa-circle-info"></i>
-            <span>Saves the attachment orders and downloads one order per property.</span>
+            <span>Saves this attachment and downloads the Reference letter + Form GST DRC-16.</span>
           </div>
         </div>
 
@@ -757,6 +757,14 @@
             <div class="fg full"><label>City</label><input type="text" id="cfg-city"/></div>
             <div class="fg full"><label>Officer Name</label><input type="text" id="cfg-officer-name" placeholder="e.g. Thiru. XXXXX CCCCCCCC — printed as 'Name of Proper Officer' on signed documents"/></div>
             <div class="fg full"><label>Email</label><input type="text" id="cfg-email" placeholder="e.g. acxxxxxx.ctd@tn.gov.in — printed as 'Mail :' in the From block of the bank covering letter"/></div>
+            <div class="fg full"><label>Copy Submitted To (property letter — one officer per line)</label><textarea id="cfg-copyto" rows="3"></textarea></div>
+            <div class="fg full"><label>Government Emblem (printed on DRC-16)</label>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                <img id="cfg-emblem-preview" alt="Emblem" style="display:none;height:56px;border:1px solid var(--border);border-radius:6px;"/>
+                <input type="file" accept="image/*" onchange="uploadEmblem(this)"/>
+                <button type="button" class="btn btn-outline btn-xs" onclick="removeEmblem()">Remove</button>
+              </div>
+            </div>
           </div>
           <div style="display:flex;gap:8px;margin-top:16px;align-items:center;">
             <button class="btn btn-red" onclick="saveSettings()"><i class="fa-solid fa-floppy-disk"></i> Save Settings</button>
@@ -918,22 +926,35 @@
   </div>
 </div>
 
-<!-- ===== Property Attachment — Properties to Attach modal, opened by
-     Generate PDF/Word once demands are selected. Every row gets the same
-     ticked demands and amount; Generate saves one attachment per property
-     and bundles every order into one ZIP. ===== -->
+<!-- ===== Property Attachment Details modal, opened by Generate PDF/Word once
+     demands are selected. Produces the Reference letter to the Sub-Registrar
+     and FORM GST DRC-16 (like the bank letter + DRC-13). Defaulter details
+     are pre-filled from the Taxpayer Register. ===== -->
 <div class="overlay" id="pa-property-modal-overlay" onclick="if(event.target===this) paClosePropertyModal()">
   <div class="modal modal-lg">
     <div class="mhead">
-      <div><div class="mtitle"><i class="fa-solid fa-house-lock" style="color:#E4572E;margin-right:6px;"></i>Properties to Attach</div><div class="msub" id="pa-bulk-modal-sub">—</div></div>
+      <div><div class="mtitle"><i class="fa-solid fa-house-lock" style="color:#E4572E;margin-right:6px;"></i>Property Attachment Details</div><div class="msub" id="pa-bulk-modal-sub">—</div></div>
       <button class="mclose" onclick="paClosePropertyModal()">&times;</button>
     </div>
     <div class="mbody">
       <div class="form-grid" style="margin-bottom:12px;">
-        <div class="fg"><label>Order Date</label><input type="date" id="pa-bulk-date"/></div>
+        <div class="fg full"><label>Sub-Registrar Office Address * (printed under "To The Sub-Registrar,")</label><textarea id="pa-f-sro" rows="3" placeholder="Door No., Building,&#10;Street,&#10;Area, City – PIN"></textarea></div>
+        <div class="fg"><label>Date</label><input type="date" id="pa-bulk-date"/></div>
       </div>
+
+      <div class="ph-sub" style="margin:4px 0 6px;">PROPERTY DETAILS</div>
       <div id="pa-property-rows-wrap"></div>
-      <button type="button" class="btn btn-outline btn-sm" style="margin-top:10px;" onclick="paAddPropertyRow()"><i class="fa-solid fa-plus"></i> Add Row</button>
+      <button type="button" class="btn btn-outline btn-sm" style="margin-top:10px;" onclick="paAddPropertyRow()"><i class="fa-solid fa-plus"></i> Add Property</button>
+
+      <div class="ph-sub" style="margin:18px 0 6px;">DEFAULTER DETAILS (from the Taxpayer Register — correct if needed)</div>
+      <div class="form-grid">
+        <div class="fg"><label>Proprietor / Person Name</label><input type="text" id="pa-f-person"/></div>
+        <div class="fg"><label>PAN</label><input type="text" id="pa-f-pan"/></div>
+        <div class="fg full"><label>Principal Place of Business</label><input type="text" id="pa-f-bizAddr"/></div>
+        <div class="fg full"><label>Residential Address</label><input type="text" id="pa-f-resAddr"/></div>
+        <div class="fg"><label>Phone No.</label><input type="text" id="pa-f-mobile"/></div>
+        <div class="fg"><label>E-mail</label><input type="text" id="pa-f-email"/></div>
+      </div>
     </div>
     <div class="mfoot">
       <button class="btn btn-outline" onclick="paClosePropertyModal()">Cancel</button>

@@ -174,8 +174,10 @@ function histActionCell(it) {
     btns += '<button class="btn btn-outline btn-xs" onclick="tpDownloadSaved(\'' + it.id + '\',\'docx\')" title="DRC-13 (Word)"><i class="fa-solid fa-file-word"></i></button> '
       + '<button class="btn btn-outline btn-xs" onclick="tpDownloadSaved(\'' + it.id + '\',\'pdf\')" title="DRC-13 (PDF)"><i class="fa-solid fa-file-pdf"></i></button> ';
   } else if (it.type === 'property') {
-    btns += '<button class="btn btn-outline btn-xs" onclick="paDownloadSaved(\'' + it.id + '\',\'docx\')" title="Order (Word)"><i class="fa-solid fa-file-word"></i></button> '
-      + '<button class="btn btn-outline btn-xs" onclick="paDownloadSaved(\'' + it.id + '\',\'pdf\')" title="Order (PDF)"><i class="fa-solid fa-file-pdf"></i></button> ';
+    btns += '<button class="btn btn-outline btn-xs" onclick="paDownloadLetter(\'' + it.id + '\',\'docx\')" title="Reference letter to Sub-Registrar (Word)">Ref <i class="fa-solid fa-file-word"></i></button> '
+      + '<button class="btn btn-outline btn-xs" onclick="paDownloadLetter(\'' + it.id + '\',\'pdf\')" title="Reference letter to Sub-Registrar (PDF)">Ref <i class="fa-solid fa-file-pdf"></i></button> '
+      + '<button class="btn btn-outline btn-xs" onclick="paDownloadDrc16(\'' + it.id + '\',\'docx\')" title="DRC-16 (Word)">DRC16 <i class="fa-solid fa-file-word"></i></button> '
+      + '<button class="btn btn-outline btn-xs" onclick="paDownloadDrc16(\'' + it.id + '\',\'pdf\')" title="DRC-16 (PDF)">DRC16 <i class="fa-solid fa-file-pdf"></i></button> ';
   } else if (it.type === 'bankrelease' || it.type === 'thirdpartyrelease' || it.type === 'propertyrelease') {
     var baseType = it.type.slice(0, -'release'.length); // 'bankrelease' -> 'bank', etc.
     btns += '<button class="btn btn-outline btn-xs" onclick="brDownloadRelease(\'' + baseType + '\',\'' + it.id + '\',\'docx\')" title="Release Order (Word)"><i class="fa-solid fa-file-word"></i></button> '

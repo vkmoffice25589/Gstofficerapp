@@ -4,10 +4,9 @@
    taxpayer details card, quick filters and a flagged-but-visible checkbox
    demand table. Like the third-party notice there is no age gate — any
    demand with positive pending is shown, status-excluded / Section 62
-   demands are flagged and left unticked. Generate opens a Properties
-   modal: a defaulter can have several properties attached at once, each
-   row gets the SAME ticked demands and amount, one attachment record and
-   one order per property, bundled into a ZIP. ===== */
+   demands are flagged and left unticked. Generate opens the Property
+   Attachment Details modal and produces the Reference letter to the
+   Sub-Registrar plus FORM GST DRC-16. ===== */
 
 var _paGSTIN = null;
 var _paSection62 = 'exclude'; // 'all' | 'exclude'
@@ -309,25 +308,45 @@ function paUpdateSelectionSummary() {
   }
 }
 
-/* ===== Properties to Attach modal — editable rows (description, location /
-   survey no., estimated value), one saved attachment + one order each. ===== */
+/* ===== Property Attachment Details modal — one attachment, one Sub-Registrar,
+   any number of properties. Generates two documents, like the bank's covering
+   letter + DRC-13: the Reference letter to the Sub-Registrar and FORM GST
+   DRC-16. Defaulter details are pre-filled from the Taxpayer Register and can
+   be corrected before generating. ===== */
 var _paPendingFormat = null;
 var _paPropertyRows = [];
+var PA_DEFAULTER_FIELDS = ['person', 'bizAddr', 'resAddr', 'mobile', 'email', 'pan'];
 
-function paBlankPropertyRow() { return { desc: '', loc: '', value: '' }; }
+function paBlankPropertyRow() { return { survey: '', docNo: '', plot: '', address: '' }; }
+
+function paPrefillDefaulter(gstin) {
+  var reg = AppState.addressCache[gstin] || {};
+  var legal = (paBaseCases()[0] || {}).legalName || '';
+  var values = {
+    person: (reg.tradeName && reg.tradeName !== legal) ? legal : '',
+    bizAddr: reg.address || '', resAddr: reg.address || '',
+    mobile: reg.mobile || '', email: reg.email || '', pan: String(gstin).substring(2, 12)
+  };
+  PA_DEFAULTER_FIELDS.forEach(function (k) { document.getElementById('pa-f-' + k).value = values[k]; });
+}
 
 function paGenerate(format) {
   if (!_paGSTIN) { showToast('⚠️ Search and select a defaulter taxpayer first'); return; }
-  if (!paSelectedCases().length) { showToast('⚠️ Select at least one demand'); return; }
-  _paPendingFormat = format;
-  _paPropertyRows = [paBlankPropertyRow(), paBlankPropertyRow()];
-
   var sel = paSelectedCases();
+  if (!sel.length) { showToast('⚠️ Select at least one demand'); return; }
+  _paPendingFormat = format;
+
+  /* Reopening for the same taxpayer keeps what the officer already typed. */
+  if (document.getElementById('pa-property-modal-overlay').getAttribute('data-gstin') !== _paGSTIN) {
+    document.getElementById('pa-property-modal-overlay').setAttribute('data-gstin', _paGSTIN);
+    document.getElementById('pa-f-sro').value = '';
+    _paPropertyRows = [paBlankPropertyRow()];
+    paPrefillDefaulter(_paGSTIN);
+  }
   var total = sel.reduce(function (s, c) { return s + (Number(c.pend_total) || 0); }, 0);
-  document.getElementById('pa-bulk-modal-sub').textContent = sel.length + ' demand(s) ticked — each property below will be attached for the full ' + fmt(total);
+  document.getElementById('pa-bulk-modal-sub').textContent = sel.length + ' demand(s) ticked — ' + fmt(total) + ' — Reference letter + FORM GST DRC-16';
   document.getElementById('pa-bulk-date').value = todayISO();
-  var btn = document.getElementById('pa-bulk-generate-btn');
-  btn.innerHTML = '<i class="fa-solid fa-file-' + (format === 'pdf' ? 'pdf' : 'word') + '"></i> Generate ' + (format === 'pdf' ? 'PDF' : 'Word') + ' (ZIP)';
+  document.getElementById('pa-bulk-generate-btn').innerHTML = '<i class="fa-solid fa-file-' + (format === 'pdf' ? 'pdf' : 'word') + '"></i> Generate ' + (format === 'pdf' ? 'PDF' : 'Word');
 
   paRenderPropertyRows();
   document.getElementById('pa-property-modal-overlay').classList.add('show');
@@ -338,18 +357,19 @@ function paClosePropertyModal() {
 }
 
 function paRenderPropertyRows() {
-  var wrap = document.getElementById('pa-property-rows-wrap');
-  wrap.innerHTML = '<div class="table-scroll"><table class="tp-debtor-table"><thead><tr>'
-    + '<th style="width:30px;">#</th><th>Property Description *</th><th>Location / Survey No.</th><th style="width:150px;">Estimated Value (₹)</th><th></th>'
+  var cell = function (r, i, field, placeholder) {
+    return '<td><input type="text" value="' + xe(r[field]).replace(/"/g, '&quot;') + '" placeholder="' + placeholder + '" oninput="paUpdatePropertyRow(' + i + ',\'' + field + '\',this.value)"/></td>';
+  };
+  document.getElementById('pa-property-rows-wrap').innerHTML = '<div class="table-scroll"><table class="tp-debtor-table"><thead><tr>'
+    + '<th style="width:30px;">#</th><th style="width:22%;">Survey No. / Extent *</th><th style="width:14%;">Document No.</th><th style="width:12%;">Plot No.</th><th>Property Address *</th><th></th>'
     + '</tr></thead><tbody>'
     + _paPropertyRows.map(function (r, i) {
-      return '<tr>'
-        + '<td>' + (i + 1) + '</td>'
-        + '<td><input type="text" value="' + xe(r.desc) + '" placeholder="e.g. Commercial building" oninput="paUpdatePropertyRow(' + i + ',\'desc\',this.value)"/></td>'
-        + '<td><input type="text" value="' + xe(r.loc) + '" placeholder="e.g. S.No. 145/2, Ambattur" oninput="paUpdatePropertyRow(' + i + ',\'loc\',this.value)"/></td>'
-        + '<td><input type="text" inputmode="decimal" value="' + xe(r.value) + '" oninput="paUpdatePropertyRow(' + i + ',\'value\',this.value)"/></td>'
-        + '<td><button type="button" class="btn btn-outline btn-xs" onclick="paRemovePropertyRow(' + i + ')" title="Remove row"><i class="fa-solid fa-trash"></i></button></td>'
-        + '</tr>';
+      return '<tr><td>' + (i + 1) + '</td>'
+        + cell(r, i, 'survey', 'e.g. 123/4 – 800 Sq.ft')
+        + cell(r, i, 'docNo', 'e.g. 456/2020')
+        + cell(r, i, 'plot', 'e.g. 12')
+        + cell(r, i, 'address', 'Door No., Street, Area, City – PIN')
+        + '<td><button type="button" class="btn btn-outline btn-xs" onclick="paRemovePropertyRow(' + i + ')" title="Remove property"><i class="fa-solid fa-trash"></i></button></td></tr>';
     }).join('') + '</tbody></table></div>';
 }
 
@@ -368,62 +388,76 @@ function paRemovePropertyRow(i) {
   paRenderPropertyRows();
 }
 
-async function paConfirmGenerate() {
-  var format = _paPendingFormat;
+/* Validates the modal, saves one attachment record and returns it (null if
+   something required is missing, in which case the modal stays open). */
+function paFinalizeAttachment() {
   var cases = paSelectedCases();
-  if (!cases.length) { showToast('⚠️ Select at least one demand'); return; }
+  if (!cases.length) { showToast('⚠️ Select at least one demand'); return null; }
+  var sroAddr = document.getElementById('pa-f-sro').value.trim();
+  if (!sroAddr) { showToast('⚠️ Enter the Sub-Registrar office address'); return null; }
+  var props = _paPropertyRows.map(function (r) {
+    return { survey: r.survey.trim(), docNo: r.docNo.trim(), plot: r.plot.trim(), address: r.address.trim() };
+  }).filter(function (r) { return r.survey || r.docNo || r.plot || r.address; });
+  if (!props.length) { showToast('⚠️ Add at least one property'); return null; }
+  if (props.some(function (r) { return !r.survey || !r.address; })) { showToast('⚠️ Every property needs a Survey No. and an Address'); return null; }
 
-  var rows = _paPropertyRows.filter(function (r) { return r.desc.trim() || r.loc.trim() || String(r.value).trim(); });
-  if (!rows.length) { showToast('⚠️ Add at least one property'); return; }
-  if (rows.some(function (r) { return !r.desc.trim(); })) { showToast('⚠️ Every row needs a Property Description'); return; }
-  var parsed = rows.map(function (r) { return parseFloat(String(r.value).replace(/[, ]/g, '')) || 0; });
-  var missingLoc = rows.filter(function (r) { return !r.loc.trim(); }).length;
-  var missingVal = parsed.filter(function (v) { return !v; }).length;
-  var warn = [];
-  if (missingLoc) warn.push(missingLoc + ' row(s) have no Location / Survey No.');
-  if (missingVal) warn.push(missingVal + ' row(s) have no Estimated Value (prints "₹0")');
-  if (warn.length && !confirm('⚠️ ' + warn.join('\n⚠️ ') + '\n\nGenerate anyway?')) return;
+  var details = {};
+  PA_DEFAULTER_FIELDS.forEach(function (k) { details[k] = document.getElementById('pa-f-' + k).value.trim(); });
+  if (!confirmMissingFields(details, [['resAddr', 'Residential Address'], ['mobile', 'Phone No.'], ['pan', 'PAN']], 'This property attachment')) return null;
 
   var c0 = cases[0];
-  var totalAmt = cases.reduce(function (s, c) { return s + (Number(c.pend_total) || 0); }, 0);
-  var date = document.getElementById('pa-bulk-date').value || todayISO();
-  var caseSnap = caseSnapshots(cases);
+  var reg = AppState.addressCache[_paGSTIN] || {};
+  var seq = AppState.propertyAttachments.length + 1;
+  var pa = Object.assign({
+    id: uid('prop'), ref: 'PA/' + new Date().getFullYear() + '/' + String(seq).padStart(4, '0'),
+    gstin: _paGSTIN, legalName: c0.legalName, tradeName: reg.tradeName || c0.legalName,
+    cases: caseSnapshots(cases), totalAmt: cases.reduce(function (s, c) { return s + (Number(c.pend_total) || 0); }, 0),
+    sroAddr: sroAddr, properties: props,
+    /* summary fields read by Release, Notice History and the Action Register */
+    propertyDescription: props.map(function (r) { return 'Survey No. ' + r.survey; }).join('; '),
+    propertyLocation: props[0].address + (props.length > 1 ? ' (+' + (props.length - 1) + ' more)' : ''),
+    propertyValue: 0, officer: '', date: document.getElementById('pa-bulk-date').value || todayISO(),
+    released: false, releasedDate: '', releasedReason: '', releasedPetitionDate: '', releasedAddr: '', releasedNarrative: '',
+    createdAt: new Date().toISOString()
+  }, details);
 
-  var saved = rows.map(function (r, i) {
-    var pa = {
-      id: uid('prop'), gstin: _paGSTIN, legalName: c0.legalName, cases: caseSnap, totalAmt: totalAmt,
-      propertyDescription: r.desc.trim(), propertyLocation: r.loc.trim(), propertyValue: parsed[i],
-      officer: '', date: date,
-      released: false, releasedDate: '', releasedReason: '', releasedPetitionDate: '', releasedAddr: '', releasedNarrative: '',
-      createdAt: new Date().toISOString()
-    };
-    AppState.propertyAttachments.push(pa);
-    return pa;
-  });
+  AppState.propertyAttachments.push(pa);
   persist();
   renderPropertyList();
   updateSidebar();
+  return pa;
+}
 
+function paConfirmGenerate() {
+  var format = _paPendingFormat;
+  var pa = paFinalizeAttachment();
+  if (!pa) return;
   paClosePropertyModal();
+  document.getElementById('pa-property-modal-overlay').removeAttribute('data-gstin');
+  showToast('✅ Property attachment ' + pa.ref + ' saved — generating documents...');
   paClearAll();
-  showToast('⏳ Generating ' + saved.length + ' order(s)...');
+  paDownloadLetter(pa.id, format === 'pdf' ? 'pdf' : 'docx');
+  paDownloadDrc16(pa.id, format === 'pdf' ? 'pdf' : 'docx');
+}
 
+function propertyFileStem(pa) {
+  return String(pa.ref || ('PA_' + (pa.gstin || 'order'))).replace(/[\/\\]/g, '_');
+}
+
+/* Re-download of a saved attachment (also used by Notice History). */
+function paDownloadLetter(id, fmt) {
+  var pa = AppState.propertyAttachments.find(function (x) { return x.id === id; });
+  if (!pa) return;
   var cfg = getSettings();
-  await window.LibsReady;
-  var zip = new JSZip();
-  var ext = format === 'pdf' ? 'pdf' : 'docx';
-  var builds = saved.map(function (pa, i) {
-    var p = format === 'pdf' ? buildPropertyAttachmentPdfBlob(pa, cfg) : buildPropertyAttachmentDocx(pa, cfg);
-    return p.then(function (blob) {
-      zip.file('PropertyAttachment_' + (i + 1) + '_' + pa.gstin + '.' + ext, blob);
-    });
-  });
-  Promise.all(builds).then(function () {
-    return zip.generateAsync({ type: 'blob' });
-  }).then(function (zipBlob) {
-    downloadBlob(zipBlob, 'Property_Attachments_' + todayISO() + '.zip');
-    showToast('✅ Downloaded ' + saved.length + ' order(s) as ZIP');
-  });
+  if (fmt === 'pdf') generatePropertyLetterPDF(pa, cfg);
+  else buildPropertyLetterDocx(pa, cfg).then(function (blob) { downloadBlob(blob, propertyFileStem(pa) + '_Reference.docx'); });
+}
+function paDownloadDrc16(id, fmt) {
+  var pa = AppState.propertyAttachments.find(function (x) { return x.id === id; });
+  if (!pa) return;
+  var cfg = getSettings();
+  if (fmt === 'pdf') generatePropertyDrc16PDF(pa, cfg);
+  else buildPropertyDrc16Docx(pa, cfg).then(function (blob) { downloadBlob(blob, propertyFileStem(pa) + '_DRC16.docx'); });
 }
 
 /* Lightweight read-only preview of the selected demands + total, mirroring
@@ -448,17 +482,6 @@ function paPreview() {
   win.document.close();
 }
 
-/* Redownloads an already-saved property attachment order — used by
-   Notice History's unified ledger to re-fetch a document without
-   re-running the whole search/select/save flow. */
-function paDownloadSaved(id, fmt) {
-  var pa = AppState.propertyAttachments.find(function (x) { return x.id === id; });
-  if (!pa) return;
-  var cfg = getSettings();
-  if (fmt === 'pdf') generatePropertyAttachmentPDF(pa, cfg);
-  else buildPropertyAttachmentDocx(pa, cfg).then(function (blob) { downloadBlob(blob, 'PropertyAttachment_' + pa.gstin + '_' + todayISO() + '.docx'); });
-}
-
 function paClearAll() {
   _paGSTIN = null; _paSection62 = 'exclude'; _paFilteredCases = []; _paSelectedDemandIds = new Set(); _paPropertyRows = [];
   var g = document.getElementById('pa-gstin-input'); if (g) g.value = '';
@@ -475,10 +498,10 @@ function renderPropertyList() {
   if (!wrap) return;
   var list = AppState.propertyAttachments.filter(function (p) { return !p.released; }).sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
   if (!list.length) { wrap.innerHTML = '<div class="empty-sub">No active property attachments — see the Release Attachment tab for released ones.</div>'; return; }
-  wrap.innerHTML = '<div class="table-scroll"><table><thead><tr><th>Date</th><th>Taxpayer</th><th>Property</th><th>Value</th><th>Demand Amount</th><th></th></tr></thead><tbody>'
+  wrap.innerHTML = '<div class="table-scroll"><table><thead><tr><th>Date</th><th>Taxpayer</th><th>Property</th><th>Demand Amount</th><th></th></tr></thead><tbody>'
     + list.map(function (p) {
       return '<tr><td>' + fmtDate(p.date) + '</td><td>' + xe(taxpayerDisplayName(p.gstin, p.legalName)) + '<br><span class="gstin-cell">' + xe(p.gstin) + '</span></td>'
-        + '<td>' + xe(p.propertyDescription) + '</td><td>' + fmt(p.propertyValue) + '</td><td><div class="amount-cell pending">' + fmt(p.totalAmt) + '</div></td>'
+        + '<td>' + xe(p.propertyDescription) + '</td><td><div class="amount-cell pending">' + fmt(p.totalAmt) + '</div></td>'
         + '<td><button class="btn btn-orange btn-xs" onclick="relGoToRelease(\'property\',\'' + p.id + '\')"><i class="fa-solid fa-unlock"></i> Release</button></td></tr>';
     }).join('') + '</tbody></table></div>';
 }

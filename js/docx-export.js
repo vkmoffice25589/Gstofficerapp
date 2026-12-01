@@ -296,7 +296,8 @@ function docxHeaderXml(headerText) {
    shown in the running header on every page; omit for documents where the
    body's own letterhead already makes this obvious on page 1 and a repeat
    isn't meaningful. opts.noHeader omits the running header (text and rule)
-   altogether. */
+   altogether. opts.image ({base64} JPEG) is stored as word/media/emblem.jpg and
+   referenced from the body as r:embed="rIdEmblem". */
 async function buildDocxBlob(bodyXml, opts) {
   opts = opts || {};
   await window.LibsReady;
@@ -314,6 +315,7 @@ async function buildDocxBlob(bodyXml, opts) {
     + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     + '<Default Extension="xml" ContentType="application/xml"/>'
+    + (opts.image ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : '')
     + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
     + '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
     + '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
@@ -334,6 +336,7 @@ async function buildDocxBlob(bodyXml, opts) {
     + '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
     + (opts.noHeader ? '' : '<Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>')
     + '<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+    + (opts.image ? '<Relationship Id="rIdEmblem" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/emblem.jpg"/>' : '')
     + '</Relationships>');
 
   zip.file('word/styles.xml',
@@ -351,10 +354,11 @@ async function buildDocxBlob(bodyXml, opts) {
 
   if (!opts.noHeader) zip.file('word/header1.xml', docxHeaderXml(opts.headerText));
   zip.file('word/footer1.xml', docxFooterXml());
+  if (opts.image) zip.file('word/media/emblem.jpg', opts.image.base64, { base64: true });
 
   zip.folder('word').file('document.xml',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-    + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+    + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
     + '<w:body>' + bodyXml
     + '<w:sectPr>'
     + (opts.noHeader ? '' : '<w:headerReference w:type="default" r:id="rIdHeader"/>')
@@ -876,23 +880,230 @@ function buildThirdPartyReleaseDocxInner(tp, cfg) {
   return buildDocxBlob(body, { noHeader: true });
 }
 
-/* ===== 4. Property Attachment Order — Section 79(d) ===== */
-function buildPropertyAttachmentDocxInner(pa, cfg) {
-  var d = demandRowsForDocx(pa.cases || []);
-  var body = officeHeaderBlock(cfg)
-    + docRefLine(pa.gstin, pa.date)
-    + wHeading('ORDER OF ATTACHMENT OF PROPERTY', { align: 'center', size: 13, spacingAfter: 0 })
-    + wHeading('under Section 79(1)(d) of the GST Act', { align: 'center', bold: false, size: 11, spacingAfter: 160 })
-    + wPara('Defaulter: ' + (pa.legalName || '—') + '   GSTIN: ' + (pa.gstin || '—'), { bold: true, spacingAfter: 160, keepNext: true })
-    + wPara('Whereas the amounts detailed below remain outstanding and unpaid, and recovery by other modes has not been effective, the movable/immovable property described below, belonging to the above defaulter, is hereby attached in exercise of powers under Section 79(1)(d) of the GST Act, until the outstanding dues are discharged in full.', { align: 'justify', firstLineIndent: true, spacingAfter: 160, keepNext: true })
-    + wTable(d.rows, [2200, 2200, 1600, 1800, 2200])
-    + wKeepTogetherBlock(
-      wPara('Property Description: ' + (pa.propertyDescription || '—'), { keepLines: true })
-      + wPara('Location / Survey No.: ' + (pa.propertyLocation || '—'), { keepLines: true })
-      + wPara('Estimated Value: ' + fmt(pa.propertyValue), { spacingAfter: 300 })
-    )
-    + wSignatureBlock(cfg, { showCity: false });
+/* ===== 4. Property Attachment — Reference letter to the Sub-Registrar +
+   Form GST DRC-16 (Rule 147(1) & 151(1)), the same two-document pattern as
+   the bank's covering letter + DRC-13. Wording follows the office's own
+   property attachment formats. propertyDocData() is the single source of
+   text for both the Word and PDF builders. ===== */
+function propertyAssessmentYears(cases) {
+  var years = {};
+  (cases || []).forEach(function (c) {
+    var t = String(c.taxPeriod || ''), m, y;
+    if ((m = t.match(/(\d{2})[-\/](\d{2})[-\/](\d{4})/))) y = +m[3] - (+m[2] < 4 ? 1 : 0);
+    else if ((m = t.match(/^(\d{2})\/(\d{4})/))) y = +m[2] - (+m[1] < 4 ? 1 : 0);
+    else if ((m = t.match(/(\d{4})\s*-\s*\d{2,4}/) || String(c.fy || '').match(/(\d{4})\s*-\s*\d{2,4}/))) y = +m[1];
+    if (y) years[y + '-' + (y + 1)] = true;
+  });
+  return Object.keys(years).sort().join(', ');
+}
+
+/* Attachments saved before the DRC-16 format only have a description and a
+   location — they print as a single property with that text as its address. */
+function propertyDocData(pa, cfg) {
+  var reg = (AppState.addressCache && AppState.addressCache[pa.gstin]) || {};
+  var gstin = pa.gstin || '—';
+  var legal = pa.legalName || '—';
+  var trade = pa.tradeName || reg.tradeName || legal;
+  var pick = function (saved, fallback) { return saved != null ? saved : (fallback || ''); };
+  var person = pick(pa.person, legal !== trade ? legal : '');
+  var bizAddr = pick(pa.bizAddr, reg.address).replace(/[.,\s]+$/, '');
+  var resAddr = pick(pa.resAddr, reg.address).replace(/[.,\s]+$/, '');
+  var mobile = pick(pa.mobile, reg.mobile), email = pick(pa.email, reg.email);
+  var pan = pick(pa.pan, String(pa.gstin || '').substring(2, 12));
+  var properties = (pa.properties && pa.properties.length) ? pa.properties
+    : [{ survey: '', docNo: '', plot: '', address: [pa.propertyDescription, pa.propertyLocation].filter(Boolean).join(', ') }];
+  var propertyLines = properties.map(function (p) {
+    return [p.survey ? 'Survey No: ' + p.survey : '', p.docNo ? 'Document No: ' + p.docNo : '', p.plot ? 'Plot No: ' + p.plot : '', p.address ? 'Address: ' + p.address : ''].filter(Boolean);
+  });
+
+  var sums = (pa.cases || []).reduce(function (s, c) {
+    s.igst += Number(c.pend_igst) || 0; s.cgst += Number(c.pend_cgst) || 0; s.sgst += Number(c.pend_sgst) || 0;
+    s.cess += Number(c.pend_cess) || 0; s.total += Number(c.pend_total) || 0;
+    return s;
+  }, { igst: 0, cgst: 0, sgst: 0, cess: 0, total: 0 });
+  var acts = [['SGST', sums.sgst], ['CGST', sums.cgst], ['IGST', sums.igst], ['CESS', sums.cess]]
+    .filter(function (h) { return h[1] > 0; }).map(function (h) { return h[0]; }).join('/') || 'SGST/CGST';
+
+  var amount = fmt0(pa.totalAmt), words = numToWords(pa.totalAmt) + ' Only';
+  var years = propertyAssessmentYears(pa.cases);
+  var who = 'Tvl. ' + trade + ' (' + (person && person !== trade ? person + ', ' : '') + 'GSTIN: ' + gstin + ')';
+  var isProprietor = /propriet/i.test(reg.constitution || '');
+  var wasOrIs = isCollectible(pa.gstin) === false ? 'was' : 'is';
+
+  return {
+    gstin: gstin, legal: legal, trade: trade, person: person, bizAddr: bizAddr, resAddr: resAddr,
+    mobile: mobile, email: email, pan: pan, propertyLines: propertyLines, sums: sums, date: pa.date,
+    sroLines: String(pa.sroAddr || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean),
+    copyTo: String(cfg.copyTo || '').split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean),
+    officeLines: ['O/o the ' + (cfg.desig || '') + ',', (cfg.circle || '') + ',', cfg.addr1, cfg.addr2, cfg.email ? 'Email: ' + cfg.email : ''].filter(Boolean),
+    sub: 'GST Act 2017 – Arrears – Commercial Taxes Department – ' + who + ' – GST arrears – Rs. ' + amount + '/-'
+      + (years ? ' for the assessment year(s) ' + years : '')
+      + ' – Creation of Encumbrance in the name of “The ' + (cfg.desig || '') + ', ' + (cfg.circle || '') + ', ' + (cfg.city || '') + '” – Regarding.',
+    paras: [
+      who + (bizAddr ? ' with principal place of business at ' + bizAddr + ',' : '') + ' ' + wasOrIs
+        + ' a registered taxpayer under TNGST Act 2017 in the Books of Accounts of ' + (cfg.circle || '') + ', ' + (cfg.division || '') + ', State Jurisdiction.',
+      who + ' is a defaulter under the TNGST/CGST Act 2017 for **Rs. ' + amount + '/- (Rupees ' + words + ')**. The taxpayer is a defaulter on payment of arrears; further action taken under the Tamil Nadu Revenue Recovery Act 1864 to realize the arrears has proved to be futile.',
+      'It has come to notice that the taxpayer has the immovable properties mentioned below. I request you to create an encumbrance on the following properties and not to entertain alienation of the property by the defaulter by way of sale or mortgage etc.'
+    ],
+    closingPara: 'I therefore request that after the encumbrance is created, the fact may please be informed to this office. Please oblige and do the needful.',
+    residentialLines: [
+      'Tvl. ' + (person || trade) + (isProprietor ? ' (Proprietor)' : '') + (resAddr ? ', ' + resAddr + '.' : ''),
+      mobile ? 'Phone No: ' + mobile : '',
+      pan ? 'PAN: ' + pan : ''
+    ].filter(Boolean),
+    toLines: [
+      'GSTIN - ' + gstin, 'Legal Name - Tvl. ' + legal, 'Trade Name - Tvl. ' + trade,
+      bizAddr ? 'Address: ' + bizAddr + '.' : '', email ? 'E-mail: ' + email : '', mobile ? 'Mobile : ' + mobile : ''
+    ].filter(Boolean),
+    drcTitle: 'Notice for attachment and sale of immovable/movable goods/shares/property under section 79',
+    drcParas: [
+      'Whereas you have failed to pay the amount of Rs. ' + amount + '/- being the arrears of tax/cess/interest/penalty/fee payable by you under the provisions of the ' + acts + ' Act.',
+      'The immovable goods mentioned in the Table below are, therefore, attached and will be sold for the recovery of the said amount. You are hereby prohibited from transferring or creating a charge on the said goods in any way and any transfer or charge created by you shall be invalid.'
+    ],
+    scheduleHeads: ['Building No./ Flat No.', 'Floor No.', 'Name of the Premises /Building', 'Road/ Street', 'Locality / Village', 'District', 'State', 'PIN Code', 'Latitude (optional)', 'Longitude (optional)']
+  };
+}
+
+/* Lines stacked single-spaced (address / "To" blocks). */
+function wTight(lines, lastAfter, opts) {
+  return lines.map(function (t, i) {
+    return wPara(t, Object.assign({ line: 240, spacingAfter: i === lines.length - 1 ? (lastAfter || 0) : 0, keepLines: true }, opts));
+  }).join('');
+}
+
+/* One black-bordered cell; span = gridSpan, vMerge = 'restart' | 'continue'. */
+function wCellXml(inner, width, opts) {
+  opts = opts || {};
+  return '<w:tc><w:tcPr><w:tcW w:w="' + width + '" w:type="dxa"/>'
+    + (opts.span > 1 ? '<w:gridSpan w:val="' + opts.span + '"/>' : '')
+    + (opts.vMerge ? '<w:vMerge w:val="' + opts.vMerge + '"/>' : '')
+    + '<w:tcMar><w:top w:w="40" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar>'
+    + '<w:vAlign w:val="center"/></w:tcPr>' + inner + '</w:tc>';
+}
+function wCellText(text, size, bold, align) {
+  return wPara(text, { size: size, bold: bold, align: align || 'center', line: 240, spacingAfter: 0 });
+}
+function wGridTable(widths, rowsXml) {
+  var side = function (n) { return '<w:' + n + ' w:val="single" w:sz="4" w:color="000000"/>'; };
+  return '<w:tbl><w:tblPr><w:tblW w:w="' + widths.reduce(function (s, w) { return s + w; }, 0) + '" w:type="dxa"/>'
+    + '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(side).join('') + '</w:tblBorders>'
+    + '<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>'
+    + widths.map(function (w) { return '<w:gridCol w:w="' + w + '"/>'; }).join('') + '</w:tblGrid>' + rowsXml + '</w:tbl>';
+}
+
+function drc16DemandRows(cases, sums) {
+  var rows = (cases || []).map(function (c) {
+    return [c.demandId || '—', fmtDateDot(c.dcr_date || c.demandDate).replace(/\./g, '-'), c.taxPeriod || '—', c.section || '—',
+      fmt0(c.pend_igst), fmt0(c.pend_cgst), fmt0(c.pend_sgst), fmt0(c.pend_cess), fmt0(c.pend_total)];
+  });
+  return { rows: rows, total: [fmt0(sums.igst), fmt0(sums.cgst), fmt0(sums.sgst), fmt0(sums.cess), fmt0(sums.total)] };
+}
+
+/* DRC-16 demand table: two-row header ("Pending Demand" over the five tax
+   heads) which wTable() cannot express. */
+function wDrc16Table(data) {
+  var t = drc16DemandRows(data.cases, data.sums);
+  var head = ['Demand ID', 'Date of Demand', 'Period', 'Section', 'IGST', 'CGST', 'SGST', 'CESS', 'Total'];
+  var fit = wFitColumns([head].concat(t.rows, [['', '', '', ''].concat(t.total)]), 9, 10.5, DOCX_CONTENT_WIDTH, true);
+  var w = fit.widths, size = fit.size;
+  var tr = function (cells, isHeader) { return '<w:tr><w:trPr><w:cantSplit/>' + (isHeader ? '<w:tblHeader/>' : '') + '</w:trPr>' + cells + '</w:tr>'; };
+  var spanW = function (from, n) { return w.slice(from, from + n).reduce(function (s, x) { return s + x; }, 0); };
+  var fixedHeads = ['Demand ID', 'Date of Demand Order', 'Tax Period (From - To)', 'Section/ Act'];
+
+  var h1 = fixedHeads.map(function (h, i) { return wCellXml(wCellText(h, size, true), w[i], { vMerge: 'restart' }); }).join('')
+    + wCellXml(wCellText('Pending Demand (₹)', size, true), spanW(4, 5), { span: 5 });
+  var h2 = fixedHeads.map(function (h, i) { return wCellXml(wCellText('', size), w[i], { vMerge: 'continue' }); }).join('')
+    + ['IGST', 'CGST', 'SGST', 'CESS', 'Total'].map(function (h, i) { return wCellXml(wCellText(h, size, true), w[4 + i]); }).join('');
+  var body = t.rows.map(function (r) {
+    return tr(r.map(function (v, i) { return wCellXml(wCellText(v, size, false, i >= 4 ? 'right' : 'center'), w[i]); }).join(''));
+  }).join('');
+  var total = tr(wCellXml(wCellText('TOTAL', size, true), spanW(0, 4), { span: 4 })
+    + t.total.map(function (v, i) { return wCellXml(wCellText(v, size, true, 'right'), w[4 + i]); }).join(''));
+  return wGridTable(w, tr(h1, true) + tr(h2, true) + body + total);
+}
+
+/* "Schedule (Immovable)": the ten statutory column headings, then the
+   property details written as one block beneath them. */
+function wDrc16Schedule(data) {
+  var col = Math.floor(DOCX_CONTENT_WIDTH / 10);
+  var w = data.scheduleHeads.map(function () { return col; });
+  w[9] += DOCX_CONTENT_WIDTH - col * 10;
+  var row = function (cells) { return '<w:tr><w:trPr><w:cantSplit/></w:trPr>' + cells + '</w:tr>'; };
+  var heads = row(data.scheduleHeads.map(function (h, i) { return wCellXml(wCellText(h, 9), w[i]); }).join(''));
+  var nums = row(w.map(function (x, i) { return wCellXml(wCellText(String(i + 1), 9), x); }).join(''));
+  var details = data.propertyLines.map(function (lines, n) {
+    return lines.map(function (t, i) {
+      return wPara((i === 0 ? (n + 1) + '.\t' : '') + t, { size: 12, line: 240, spacingAfter: i === lines.length - 1 ? 120 : 0, hanging: { left: 540, hang: i === 0 ? 540 : 0 } });
+    }).join('');
+  }).join('');
+  return wGridTable(w, heads + nums + row(wCellXml(details, DOCX_CONTENT_WIDTH, { span: 10 })));
+}
+
+/* Emblem + office address across the top of the DRC-16. The emblem is the
+   officer's own upload from Settings; without one the cell stays empty. */
+function wEmblemLetterhead(data, cfg) {
+  var left = wSpacer(2), image = null;
+  if (cfg.emblem && cfg.emblemW && cfg.emblemH) {
+    var cx = 914400, cy = Math.round(cx * cfg.emblemH / cfg.emblemW);   // 1 inch wide
+    image = { base64: String(cfg.emblem).split(',')[1] };
+    left = '<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+      + '<wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="1" name="Emblem"/>'
+      + '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+      + '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="emblem.jpg"/><pic:cNvPicPr/></pic:nvPicPr>'
+      + '<pic:blipFill><a:blip r:embed="rIdEmblem"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+      + '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+      + '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+  }
+  return { xml: wKeepTogetherBlock(wFromToGrid(left, wTight(data.officeLines), 3600, DOCX_CONTENT_WIDTH - 3600)) + wSpacer(6), image: image };
+}
+
+function buildPropertyLetterDocxInner(pa, cfg) {
+  var d = propertyDocData(pa, cfg);
+  var fromLines = ['From', cfg.officerName ? cfg.officerName + ',' : '', cfg.desig ? cfg.desig + ',' : '', cfg.circle ? cfg.circle + ',' : '',
+    cfg.addr1, cfg.addr2, cfg.email ? 'Mail : ' + cfg.email : ''].filter(Boolean);
+  var fy = noticeFinancialYear(d.date);
+  var underHead = function (t) { return wPara(t, { bold: true, underline: true, spacingAfter: 60, keepNext: true }); };
+
+  var properties = d.propertyLines.map(function (lines, n) {
+    return lines.map(function (t, i) {
+      return wPara((i === 0 ? (n + 1) + '.\t' : '') + t, { line: 240, spacingAfter: i === lines.length - 1 ? 120 : 0, hanging: { left: 540, hang: i === 0 ? 540 : 0 }, keepNext: i < lines.length - 1 });
+    }).join('');
+  }).join('');
+
+  var body = wHeading('COMMERCIAL TAXES DEPARTMENT', { align: 'center', size: 13, bold: false, underline: true, spacingAfter: 160 })
+    + wKeepTogetherBlock(wFromToGrid(wTight(fromLines), wTight(['To', 'The Sub-Registrar,'].concat(d.sroLines)), 4300, 5406)) + wSpacer(4)
+    + wPara('GSTIN: ' + d.gstin + (fy ? '/' + fy : '') + ' dated: ' + fmtDateDot(d.date), { align: 'center', bold: true, underline: true, spacingAfter: 160, keepNext: true })
+    + wPara('Madam / Sir,', { spacingAfter: 100, keepNext: true })
+    + wTable([['Sub', { text: d.sub, align: 'justify' }]], [900, DOCX_CONTENT_WIDTH - 900], { noHeaderShade: true, autoFit: false, size: NOTICE_SIZE, line: 276 })
+    + wPara('*******', { align: 'center', spacingAfter: 160 })
+    + d.paras.map(function (t, i) { return wNumPara(i + 1, t, { spacingAfter: 120 }); }).join('')
+    + underHead('Property Details:') + properties
+    + underHead('Residential Address:') + wTight(d.residentialLines, 160)
+    + wNumPara(d.paras.length + 1, d.closingPara, { spacingAfter: 160 })
+    + wPara('Encl: FORM GST DRC – 16.', { spacingAfter: 0, keepNext: true })
+    + wSignatureBlock(cfg, { showCity: false })
+    + (d.copyTo.length ? wTight(['Copy submitted to:'].concat(d.copyTo), 0, { keepNext: false }) : '');
   return buildDocxBlob(body, { noHeader: true });
+}
+
+function buildPropertyDrc16DocxInner(pa, cfg) {
+  var d = propertyDocData(pa, cfg);
+  d.cases = pa.cases || [];
+  var head = wEmblemLetterhead(d, cfg);
+  var body = head.xml
+    + docRefLine(pa.gstin, d.date)
+    + wHeading('FORM GST DRC – 16', { align: 'center', size: 13, spacingAfter: 20 })
+    + wPara('[See rule 147(1) & 151(1)]', { align: 'center', size: 12, spacingAfter: 120, keepNext: true })
+    + wTight(['To'].concat(d.toLines), 160)
+    + wPara('Demand Details:', { bold: true, underline: true, spacingAfter: 80, keepNext: true })
+    + wDrc16Table(d) + wSpacer(8)
+    + wPara(d.drcTitle, { align: 'center', underline: true, spacingAfter: 120, keepNext: true })
+    + d.drcParas.map(function (t) { return wPara(t, { align: 'justify', firstLineIndent: true, spacingAfter: 120 }); }).join('')
+    + wPageBreak()
+    + wHeading('Schedule (Immovable)', { align: 'center', spacingAfter: 160 })
+    + wDrc16Schedule(d) + wSpacer(14) + wSpacer(14)
+    + wOfficerClosingBlock(pa, cfg);
+  return buildDocxBlob(body, { noHeader: true, image: head.image });
 }
 
 /* ===== 4a. Property Attachment — Release Order =====
@@ -927,5 +1138,6 @@ function buildBankLetterDocx(a, cfg) { return wStyled(function () { return build
 function buildBankDrc13Docx(a, cfg) { return wStyled(function () { return buildBankDrc13DocxInner(a, cfg); }); }
 function buildThirdPartyDocx(a, cfg) { return wStyled(function () { return buildThirdPartyDocxInner(a, cfg); }); }
 function buildThirdPartyReleaseDocx(a, cfg) { return wStyled(function () { return buildThirdPartyReleaseDocxInner(a, cfg); }); }
-function buildPropertyAttachmentDocx(a, cfg) { return wStyled(function () { return buildPropertyAttachmentDocxInner(a, cfg); }); }
+function buildPropertyLetterDocx(a, cfg) { return wStyled(function () { return buildPropertyLetterDocxInner(a, cfg); }); }
+function buildPropertyDrc16Docx(a, cfg) { return wStyled(function () { return buildPropertyDrc16DocxInner(a, cfg); }); }
 function buildPropertyReleaseDocx(a, cfg) { return wStyled(function () { return buildPropertyReleaseDocxInner(a, cfg); }); }

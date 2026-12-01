@@ -9,6 +9,7 @@ function fillSettingsForm(s) {
   document.getElementById('cfg-city').value = s.city || '';
   document.getElementById('cfg-officer-name').value = s.officerName || '';
   document.getElementById('cfg-email').value = s.email || '';
+  document.getElementById('cfg-copyto').value = s.copyTo || '';
 }
 
 function updateSettingsPreview(s) {
@@ -46,8 +47,11 @@ function saveSettings() {
     desig: document.getElementById('cfg-desig').value.trim() || defaultSettings.desig,
     city: document.getElementById('cfg-city').value.trim() || defaultSettings.city,
     officerName: document.getElementById('cfg-officer-name').value.trim(),
-    email: document.getElementById('cfg-email').value.trim()
+    email: document.getElementById('cfg-email').value.trim(),
+    copyTo: document.getElementById('cfg-copyto').value.trim()
   };
+  var current = getSettings();   // the emblem is saved when uploaded, not from this form
+  s.emblem = current.emblem; s.emblemW = current.emblemW; s.emblemH = current.emblemH;
   saveSettingsObject(s);
   var statusEl = document.getElementById('settings-status');
   statusEl.textContent = '✅ Saved!';
@@ -62,8 +66,48 @@ function loadDefaultSettings() {
   updateSettingsPreview(s);
 }
 
+/* The DRC-16 emblem: scaled down, converted to JPEG and stored with the other
+   settings in this browser only (so it is also part of Export Backup). Only
+   the emblem keys are written, leaving unsaved form defaults untouched. */
+function storeEmblem(dataUrl, w, h) {
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings)) || {}; } catch (e) { saved = {}; }
+  saved.emblem = dataUrl; saved.emblemW = w; saved.emblemH = h;
+  saveSettingsObject(saved);
+  renderEmblemPreview();
+}
+
+function uploadEmblem(input) {
+  var file = input.files && input.files[0];
+  if (!file) return;
+  var url = URL.createObjectURL(file), img = new Image();
+  img.onload = function () {
+    var scale = Math.min(1, 300 / img.width), canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+    var g = canvas.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(url);
+    storeEmblem(canvas.toDataURL('image/jpeg', 0.92), canvas.width, canvas.height);
+    showToast('✅ Emblem saved');
+  };
+  img.onerror = function () { URL.revokeObjectURL(url); showToast('❌ That file is not a picture'); };
+  img.src = url;
+  input.value = '';
+}
+
+function removeEmblem() { storeEmblem('', 0, 0); }
+
+function renderEmblemPreview() {
+  var img = document.getElementById('cfg-emblem-preview'), s = getSettings();
+  if (!img) return;
+  img.style.display = s.emblem ? 'block' : 'none';
+  if (s.emblem) img.src = s.emblem;
+}
+
 function initSettingsPage() {
   var s = getSettings();
+  renderEmblemPreview();
   fillSettingsForm(s);
   updateSettingsPreview(s);
 }

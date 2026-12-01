@@ -58,7 +58,10 @@ var defaultSettings = {
   desig: 'Assistant Commissioner (ST),',
   city: 'Chennai',
   officerName: 'Thiru. XXXXX CCCCCCCC',
-  email: 'acxxxxxx.ctd@tn.gov.in'
+  email: 'acxxxxxx.ctd@tn.gov.in',
+  copyTo: 'The Joint Commissioner (ST), XXXXX Division, Chennai.\nThe Deputy Commissioner (ST), XXXXX, Chennai.',
+  /* uploaded by the officer on the Settings page; kept only in this browser */
+  emblem: '', emblemW: 0, emblemH: 0
 };
 
 /* Designation / circle go into running text ("... office of the <desig>, <circle>"), so a trailing

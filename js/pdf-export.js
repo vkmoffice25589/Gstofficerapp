@@ -771,45 +771,155 @@ async function generateThirdPartyReleasePDF(tp, cfg) {
   doc.save(('TP_Release_' + (tp.defaulterGstin || 'notice')).replace(/[\/\\]/g, '_') + '.pdf');
 }
 
-/* ===== Property Attachment Order — Section 79(d) (PDF) =====
-   Mirrors buildPropertyAttachmentDocx() in docx-export.js. */
-async function buildPropertyAttachmentPdfDoc(pa, cfg) {
+/* ===== Property Attachment — Reference letter + Form GST DRC-16 (PDF) =====
+   Mirrors the builders in docx-export.js; the wording comes from the shared
+   propertyDocData(). */
+function pdfTight(ctx, lines, y, after) {
+  lines.forEach(function (t) { y = pdfPara(ctx, t, y, { lineHeight: 17, spacingAfter: 0, justify: false }); });
+  return y + (after || 0);
+}
+
+/* Underlined (optionally bold / centred) heading that wraps to the page width. */
+function pdfUnderlined(ctx, text, y, opts) {
+  opts = opts || {};
+  var doc = ctx.doc, size = opts.size || PDF_NOTICE_SIZE;
+  doc.setFont(PDF_FONT, opts.bold ? 'bold' : 'normal'); doc.setFontSize(size);
+  var lines = doc.splitTextToSize(text, ctx.rightX - ctx.marginX);
+  y = pdfEnsureSpace(ctx, y, lines.length * 18 + 30);
+  doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.6);
+  lines.forEach(function (line) {
+    var w = doc.getTextWidth(line), x = opts.center ? ctx.pageW / 2 - w / 2 : ctx.marginX;
+    doc.text(line, x, y);
+    doc.line(x, y + 2, x + w, y + 2);
+    y += 18;
+  });
+  return y + (opts.spacingAfter != null ? opts.spacingAfter : 4);
+}
+
+/* Numbered property blocks: "1." then each detail line aligned under it. */
+function pdfPropertyList(ctx, propertyLines, y) {
+  var doc = ctx.doc, x = ctx.marginX + 27, width = ctx.rightX - x;
+  propertyLines.forEach(function (lines, n) {
+    y = pdfEnsureSpace(ctx, y, lines.length * 17);
+    doc.setFont(PDF_FONT, 'normal'); doc.setFontSize(PDF_NOTICE_SIZE);
+    doc.text((n + 1) + '.', ctx.marginX, y);
+    lines.forEach(function (t) {
+      var wrapped = doc.splitTextToSize(t, width);
+      y = pdfEnsureSpace(ctx, y, wrapped.length * 17);
+      doc.text(wrapped, x, y);
+      y += wrapped.length * 17;
+    });
+    y += 6;
+  });
+  return y;
+}
+
+async function buildPropertyLetterPdfDoc(pa, cfg) {
   var ctx = await newA4Doc({ house: true });
-  var y = ctx.top;
+  var d = propertyDocData(pa, cfg);
+  var fy = noticeFinancialYear(d.date);
+  var y = pdfLetterTitle(ctx, ctx.top);
 
-  y = pdfOfficeHeaderBlock(ctx, y, cfg);
-  y = pdfDocRefLine(ctx, y, pa.gstin, pa.date);
-  y = pdfHeading(ctx, 'ORDER OF ATTACHMENT OF PROPERTY', y, { spacingAfter: 4 });
-  y = pdfPara(ctx, 'under Section 79(1)(d) of the GST Act', y, { align: 'center', size: 11, spacingAfter: 14 });
+  y = pdfFromTo(ctx, y,
+    ['From', cfg.officerName ? cfg.officerName + ',' : '', cfg.desig ? cfg.desig + ',' : '', cfg.circle ? cfg.circle + ',' : '', cfg.addr1, cfg.addr2, cfg.email ? 'Mail : ' + cfg.email : '']
+      .filter(Boolean).map(function (t) { return { text: t }; }),
+    ['To', 'The Sub-Registrar,'].concat(d.sroLines).map(function (t) { return { text: t }; }));
 
-  y = pdfPara(ctx, 'Defaulter: ' + (pa.legalName || '—') + '   GSTIN: ' + (pa.gstin || '—'), y, { bold: true, spacingAfter: 10 });
-  y = pdfPara(ctx, 'Whereas the amounts detailed below remain outstanding and unpaid, and recovery by other modes has not been effective, the movable/immovable property described below, belonging to the above defaulter, is hereby attached in exercise of powers under Section 79(1)(d) of the GST Act, until the outstanding dues are discharged in full.', y, { firstLineIndent: true, spacingAfter: 10 });
-
-  var d = demandRowsForDocx(pa.cases || []);
+  y = pdfCenteredRef(ctx, y, 'GSTIN: ' + d.gstin + (fy ? '/' + fy : '') + ' dated: ' + fmtDateDot(d.date));
+  y = pdfPara(ctx, 'Madam / Sir,', y, { spacingAfter: 4 });
   y = pdfTable(ctx, {
     startY: y,
-    head: [d.rows[0]],
-    body: d.rows.slice(1).map(function (r) { return r.map(function (c) { return typeof c === 'object' ? c.text : c; }); }),
-    columnStyles: { 4: { halign: 'right' } }
-  }) + 12;
+    body: [['Sub', d.sub]],
+    theme: 'grid',
+    styles: { fontSize: PDF_NOTICE_SIZE, cellPadding: 4 },
+    columnStyles: { 0: { cellWidth: 45 } }
+  }) + 10;
+  y = pdfPara(ctx, '*******', y, { align: 'center', spacingAfter: 6 });
+  d.paras.forEach(function (t, i) { y = pdfNumPara(ctx, i + 1, t, y, 8); });
 
-  y = pdfEnsureSpace(ctx, y, 3 * PDF_LINE_HEIGHT);
-  y = pdfPara(ctx, 'Property Description: ' + (pa.propertyDescription || '—'), y, { spacingAfter: 0 });
-  y = pdfPara(ctx, 'Location / Survey No.: ' + (pa.propertyLocation || '—'), y, { spacingAfter: 0 });
-  y = pdfPara(ctx, 'Estimated Value: Rs. ' + fmt0(pa.propertyValue), y, { spacingAfter: 20 });
-
+  y = pdfUnderlined(ctx, 'Property Details:', y, { bold: true });
+  y = pdfPropertyList(ctx, d.propertyLines, y);
+  y = pdfUnderlined(ctx, 'Residential Address:', y, { bold: true });
+  y = pdfTight(ctx, d.residentialLines, y, 10);
+  y = pdfNumPara(ctx, d.paras.length + 1, d.closingPara, y, 8);
+  y = pdfPara(ctx, 'Encl: FORM GST DRC – 16.', y, { spacingAfter: 0 });
   y = pdfSignatureBlock(ctx, y, cfg, { showCity: false });
+
+  if (d.copyTo.length) {
+    y = pdfEnsureSpace(ctx, y, (d.copyTo.length + 1) * 17);
+    y = pdfTight(ctx, ['Copy submitted to:'].concat(d.copyTo), y);
+  }
   return finishPdfDoc(ctx);
 }
 
-async function generatePropertyAttachmentPDF(pa, cfg) {
-  var doc = await buildPropertyAttachmentPdfDoc(pa, cfg);
-  doc.save(('PropertyAttachment_' + (pa.gstin || 'order')).replace(/[\/\\]/g, '_') + '.pdf');
+async function buildPropertyDrc16PdfDoc(pa, cfg) {
+  var ctx = await newA4Doc({ house: true });
+  var doc = ctx.doc;
+  var d = propertyDocData(pa, cfg);
+  var y = ctx.top;
+
+  /* Letterhead: emblem (if uploaded) left, office address right. */
+  var emblemBottom = y;
+  if (cfg.emblem && cfg.emblemW && cfg.emblemH) {
+    var w = 72, h = w * cfg.emblemH / cfg.emblemW;
+    doc.addImage(cfg.emblem, 'JPEG', ctx.marginX, y - 12, w, h);
+    emblemBottom = y - 12 + h;
+  }
+  var headX = ctx.marginX + 180;
+  d.officeLines.forEach(function (t) { y = pdfPara(ctx, t, y, { x: headX, maxWidth: ctx.rightX - headX, lineHeight: 17, spacingAfter: 0, justify: false }); });
+  y = Math.max(y, emblemBottom) + 10;
+
+  y = pdfDocRefLine(ctx, y, pa.gstin, d.date);
+  y = pdfPara(ctx, 'FORM GST DRC – 16', y, { align: 'center', bold: true, size: 13, spacingAfter: 4 });
+  y = pdfPara(ctx, '[See rule 147(1) & 151(1)]', y, { align: 'center', size: 12, spacingAfter: 8 });
+  y = pdfTight(ctx, ['To'].concat(d.toLines), y, 8);
+  y = pdfUnderlined(ctx, 'Demand Details:', y, { bold: true, spacingAfter: -8 });
+
+  var t = drc16DemandRows(pa.cases, d.sums);
+  var bold = function (v) { return { content: v, styles: { fontStyle: 'bold' } }; };
+  var center = { halign: 'center', valign: 'middle' };
+  y = pdfTable(ctx, {
+    startY: y,
+    head: [[
+      { content: 'Demand ID', rowSpan: 2 }, { content: 'Date of Demand Order', rowSpan: 2 }, { content: 'Tax Period (From - To)', rowSpan: 2 },
+      { content: 'Section/ Act', rowSpan: 2 }, { content: 'Pending Demand (Rs.)', colSpan: 5 }
+    ], ['IGST', 'CGST', 'SGST', 'CESS', 'Total']],
+    headStyles: center,
+    body: t.rows.concat([[{ content: 'TOTAL', colSpan: 4, styles: { fontStyle: 'bold', halign: 'center' } }].concat(t.total.map(bold))]),
+    styles: { fontSize: 9, cellPadding: 3, valign: 'middle' },
+    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' } }
+  }) + 22;
+
+  y = pdfUnderlined(ctx, d.drcTitle, y, { center: true, spacingAfter: 8 });
+  d.drcParas.forEach(function (text) { y = pdfPara(ctx, text, y, { firstLineIndent: true, spacingAfter: 8 }); });
+
+  doc.addPage();
+  y = ctx.top;
+  y = pdfPara(ctx, 'Schedule (Immovable)', y, { align: 'center', bold: true, spacingAfter: 4 });
+  var details = d.propertyLines.map(function (lines, n) {
+    return lines.map(function (line, i) { return (i === 0 ? (n + 1) + '.  ' : '     ') + line; }).join('\n');
+  }).join('\n\n');
+  y = pdfTable(ctx, {
+    startY: y,
+    head: [d.scheduleHeads, d.scheduleHeads.map(function (h, i) { return String(i + 1); })],
+    headStyles: { halign: 'center', valign: 'middle', fontStyle: 'normal' },
+    body: [[{ content: details, colSpan: 10, styles: { fontSize: 12, cellPadding: 8 } }]],
+    styles: { fontSize: 8.5, cellPadding: 2.5, overflow: 'linebreak' },
+    columnStyles: d.scheduleHeads.reduce(function (o, h, i) { o[i] = { cellWidth: (ctx.rightX - ctx.marginX) / 10 }; return o; }, {})
+  }) + 60;
+
+  y = pdfOfficerClosingBlock(ctx, y, pa, cfg);
+  return finishPdfDoc(ctx);
 }
 
-async function buildPropertyAttachmentPdfBlob(pa, cfg) {
-  var doc = await buildPropertyAttachmentPdfDoc(pa, cfg);
-  return doc.output('blob');
+async function generatePropertyLetterPDF(pa, cfg) {
+  var doc = await buildPropertyLetterPdfDoc(pa, cfg);
+  doc.save(propertyFileStem(pa) + '_Reference.pdf');
+}
+
+async function generatePropertyDrc16PDF(pa, cfg) {
+  var doc = await buildPropertyDrc16PdfDoc(pa, cfg);
+  doc.save(propertyFileStem(pa) + '_DRC16.pdf');
 }
 
 /* ===== Property Attachment — Release Order (PDF) =====
